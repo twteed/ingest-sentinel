@@ -1,0 +1,22 @@
+# Build output
+/bin/
+*.exe
+*.test
+*.out
+coverage.*
+
+# Data: TLC parquet files and generated samples stay local
+/data/
+*.parquet
+*.jsonl
+
+# Editors and OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Local environment
+.env
+.env.*

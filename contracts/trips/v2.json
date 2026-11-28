@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/twteed/ingest-sentinel/contracts/trips/v2.json",
+  "title": "trips",
+  "description": "Yellow taxi trip event. v2 adds the optional CBD congestion fee introduced in the 2025 TLC files and widens passenger_count.",
+  "x-contract-version": "2.0.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "vendor_id",
+    "pickup_datetime",
+    "dropoff_datetime",
+    "trip_distance",
+    "pu_location_id",
+    "do_location_id",
+    "payment_type",
+    "fare_amount",
+    "total_amount"
+  ],
+  "properties": {
+    "vendor_id": { "type": "integer", "enum": [1, 2, 6, 7] },
+    "pickup_datetime": { "type": "string", "format": "date-time" },
+    "dropoff_datetime": { "type": "string", "format": "date-time" },
+    "passenger_count": { "type": ["integer", "null"], "minimum": 0, "maximum": 12 },
+    "trip_distance": { "type": "number", "minimum": 0, "maximum": 500 },
+    "ratecode_id": { "type": ["integer", "null"], "minimum": 1, "maximum": 99 },
+    "store_and_fwd_flag": { "type": ["string", "null"], "enum": ["Y", "N", null] },
+    "pu_location_id": { "type": "integer", "minimum": 1, "maximum": 265 },
+    "do_location_id": { "type": "integer", "minimum": 1, "maximum": 265 },
+    "payment_type": { "type": "integer", "minimum": 0, "maximum": 6 },
+    "fare_amount": { "type": "number", "minimum": -1000, "maximum": 5000 },
+    "extra": { "type": ["number", "null"] },
+    "mta_tax": { "type": ["number", "null"] },
+    "tip_amount": { "type": ["number", "null"], "minimum": -500, "maximum": 1000 },
+    "tolls_amount": { "type": ["number", "null"], "minimum": -500, "maximum": 1000 },
+    "improvement_surcharge": { "type": ["number", "null"] },
+    "total_amount": { "type": "number", "minimum": -1000, "maximum": 5000 },
+    "congestion_surcharge": { "type": ["number", "null"] },
+    "airport_fee": { "type": ["number", "null"] },
+    "cbd_congestion_fee": { "type": ["number", "null"] }
+  }
+}

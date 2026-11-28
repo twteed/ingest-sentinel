@@ -1,0 +1,70 @@
+name: ingest-sentinel
+
+services:
+  kafka:
+    image: apache/kafka:3.9.0
+    hostname: kafka
+    ports:
+      - "9094:9094" # host access for tools running outside compose
+    environment:
+      CLUSTER_ID: "5L6g3nShT-eMCtK--X86sw"
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: "broker,controller"
+      KAFKA_LISTENERS: "INTERNAL://:9092,EXTERNAL://:9094,CONTROLLER://:9093"
+      KAFKA_ADVERTISED_LISTENERS: "INTERNAL://kafka:9092,EXTERNAL://localhost:9094"
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: "INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT"
+      KAFKA_INTER_BROKER_LISTENER_NAME: "INTERNAL"
+      KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
+      KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka:9093"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_NUM_PARTITIONS: "3"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:9092 > /dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+
+  sentinel:
+    build: .
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      SENTINEL_BROKERS: "kafka:9092"
+      SENTINEL_TOPIC: "trips"
+      SENTINEL_GROUP: "ingest-sentinel"
+      SENTINEL_CONTRACT: "contracts/trips/v1.json"
+      SENTINEL_BASELINE: "baselines/trips_v1.synthetic.json"
+      SENTINEL_WINDOW: "5000"
+      SENTINEL_PSI_THRESHOLD: "0.2"
+      SENTINEL_METRICS_ADDR: ":9100"
+    ports:
+      - "9100:9100"
+    restart: unless-stopped
+
+  # One-shot producer. Override the command to choose faults, e.g.
+  #   docker compose run --rm replay -faults unit_change -fault-start 20000
+  replay:
+    build: .
+    profiles: ["replay"]
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ["/app/replay"]
+    environment:
+      REPLAY_BROKERS: "kafka:9092"
+      REPLAY_TOPIC: "trips"
+    command: ["-source", "synthetic", "-seed", "2", "-count", "100000", "-rate", "1000"]
+
+  prometheus:
+    image: prom/prometheus:v3.0.0
+    depends_on:
+      - sentinel
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
