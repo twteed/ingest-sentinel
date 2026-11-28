@@ -5,10 +5,14 @@ package pipeline_test
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"net"
+	"net/netip"
+	"strconv"
 	"testing"
 	"time"
 
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -24,23 +28,44 @@ import (
 
 const (
 	kafkaImage   = "apache/kafka:3.9.0"
-	starterPath  = "/tmp/start-kafka.sh"
 	externalPort = "9092/tcp"
 )
 
+// freePort reserves an ephemeral port on the loopback interface and releases
+// it, so the broker can be bound to a host port that is known up front.
+func freePort(t *testing.T) int {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("reserve port: %v", err)
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port
+}
+
 // startKafka runs a single-node KRaft broker from the official apache/kafka
-// image. The broker must advertise the host-mapped port, which is only known
-// after the container starts, so the entrypoint waits for a starter script
-// that a post-start hook writes once the port is mapped.
+// image. Clients outside the container must be told the host-mapped address,
+// so the container port is bound to a host port chosen before start and the
+// broker advertises that address from its first boot.
 func startKafka(ctx context.Context, t *testing.T) []string {
 	t.Helper()
+	hostPort := strconv.Itoa(freePort(t))
+	advertised := "127.0.0.1:" + hostPort
 	ctr, err := testcontainers.Run(ctx, kafkaImage,
 		testcontainers.WithExposedPorts(externalPort),
+		testcontainers.WithHostConfigModifier(func(hc *container.HostConfig) {
+			hc.PortBindings = network.PortMap{
+				network.MustParsePort(externalPort): {
+					{HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: hostPort},
+				},
+			}
+		}),
 		testcontainers.WithEnv(map[string]string{
 			"CLUSTER_ID":                                     "5L6g3nShT-eMCtK--X86sw",
 			"KAFKA_NODE_ID":                                  "1",
 			"KAFKA_PROCESS_ROLES":                            "broker,controller",
-			"KAFKA_LISTENERS":                                "PLAINTEXT://0.0.0.0:9092,BROKER://0.0.0.0:9093,CONTROLLER://0.0.0.0:9094",
+			"KAFKA_LISTENERS":                                "PLAINTEXT://:9092,BROKER://:9093,CONTROLLER://:9094",
+			"KAFKA_ADVERTISED_LISTENERS":                     "PLAINTEXT://" + advertised + ",BROKER://localhost:9093",
 			"KAFKA_LISTENER_SECURITY_PROTOCOL_MAP":           "PLAINTEXT:PLAINTEXT,BROKER:PLAINTEXT,CONTROLLER:PLAINTEXT",
 			"KAFKA_INTER_BROKER_LISTENER_NAME":               "BROKER",
 			"KAFKA_CONTROLLER_LISTENER_NAMES":                "CONTROLLER",
@@ -52,36 +77,13 @@ func startKafka(ctx context.Context, t *testing.T) []string {
 			"KAFKA_AUTO_CREATE_TOPICS_ENABLE":                "true",
 			"KAFKA_NUM_PARTITIONS":                           "3",
 		}),
-		testcontainers.WithEntrypoint("sh"),
-		testcontainers.WithCmd("-c", "while [ ! -f "+starterPath+" ]; do sleep 0.1; done; exec sh "+starterPath),
-		testcontainers.WithLifecycleHooks(testcontainers.ContainerLifecycleHooks{
-			PostStarts: []testcontainers.ContainerHook{
-				func(ctx context.Context, c testcontainers.Container) error {
-					if err := wait.ForMappedPort(externalPort).WaitUntilReady(ctx, c); err != nil {
-						return fmt.Errorf("wait for mapped port: %w", err)
-					}
-					endpoint, err := c.PortEndpoint(ctx, externalPort, "")
-					if err != nil {
-						return fmt.Errorf("port endpoint: %w", err)
-					}
-					script := fmt.Sprintf("#!/bin/sh\nexport KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://%s,BROKER://localhost:9093\nexec /etc/kafka/docker/run\n", endpoint)
-					if err := c.CopyToContainer(ctx, []byte(script), starterPath, 0o755); err != nil {
-						return fmt.Errorf("copy starter script: %w", err)
-					}
-					return wait.ForLog("Kafka Server started").WithStartupTimeout(2*time.Minute).WaitUntilReady(ctx, c)
-				},
-			},
-		}),
+		testcontainers.WithWaitStrategy(wait.ForLog("Kafka Server started").WithStartupTimeout(2*time.Minute)),
 	)
 	testcontainers.CleanupContainer(t, ctr)
 	if err != nil {
 		t.Fatalf("start kafka: %v", err)
 	}
-	endpoint, err := ctr.PortEndpoint(ctx, externalPort, "")
-	if err != nil {
-		t.Fatalf("broker endpoint: %v", err)
-	}
-	return []string{endpoint}
+	return []string{advertised}
 }
 
 func TestIntegrationKafka(t *testing.T) {
